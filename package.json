@@ -1,0 +1,40 @@
+{
+  "name": "legacy-version-migrator",
+  "version": "1.0.0",
+  "description": "Ferramenta para migrar arquivos versionados manualmente para Git",
+  "main": "main.js",
+  "scripts": {
+    "start": "C:\\libs\\electron\\45.3.2\\electron.exe .",
+    "build": "electron-builder"
+  },
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "electron-builder": "^24.9.1"
+  },
+  "build": {
+    "appId": "com.legacyversionmigrator.app",
+    "productName": "Legacy Version Migrator",
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb",
+        "rpm"
+      ],
+      "category": "Utility"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ]
+    }
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0"
+  }
+}
