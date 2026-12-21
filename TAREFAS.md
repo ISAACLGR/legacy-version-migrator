@@ -27,6 +27,7 @@ status: ativo
 - [x] **17/12/2026** - Migrar armazenamento de arquivos reservados de JSON para SQLite (better-sqlite3)
 - [x] **17/12/2026** - Implementar detecção de modificação por hash SHA256 (mais confiável que mtime)
 - [x] **17/12/2026** - Remover arquivo dos reservados após commit (DELETE do banco SQLite)
+- [x] **17/12/2026** - Adicionar botão "Limpar Banco SQLite" na interface para testes
 
 ---
 

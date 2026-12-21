@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs').promises;
 const { exec } = require('child_process');
 const { promisify } = require('util');
+const cron = require('node-cron');
 
 const execAsync = promisify(exec);
 
@@ -49,6 +50,11 @@ async function appendReservedFile(entry) {
 
 const DB_PATH = path.join(app.getPath('userData'), 'legacy-migrator.db');
 let db;
+
+// Scheduler state
+let schedulerTask = null;
+let schedulerConfig = null;
+let schedulerIsRunning = false;
 
 function initializeDatabase() {
   db = new Database(DB_PATH);
@@ -363,7 +369,9 @@ ipcMain.handle('commit-reserved-file', async (event, fileName, fontesDirectory, 
   sendProgress(`[${timestamp}] Iniciando commit: ${fileName}`);
   try {
     const sourcePath = path.join(fontesDirectory, fileName);
-    const baseName = fileName;
+    // Remove extension to get baseName for version matching
+    const baseName = fileName.replace(/\.[^/.]+$/, '');
+    const ext = path.extname(fileName);
     const tagPattern = pattern || '_V';
 
     const files = await fs.readdir(versionDirectory, { withFileTypes: true });
@@ -371,7 +379,9 @@ ipcMain.handle('commit-reserved-file', async (event, fileName, fontesDirectory, 
     
     for (const file of files) {
       if (file.isFile()) {
-        const versionMatch = file.name.match(new RegExp(`^${baseName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[_-]?[Vv](\\d+)$`));
+        // Remove extension before checking version pattern
+        const nameWithoutExt = file.name.replace(/\.[^/.]+$/, '');
+        const versionMatch = nameWithoutExt.match(new RegExp(`^${baseName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[_-]?[Vv](\\d+)$`));
         if (versionMatch) {
           versionedFiles.push(parseInt(versionMatch[1]));
         }
@@ -380,7 +390,8 @@ ipcMain.handle('commit-reserved-file', async (event, fileName, fontesDirectory, 
     
     const maxVersion = versionedFiles.length > 0 ? Math.max(...versionedFiles) : 0;
     const newVersion = maxVersion + 1;
-    const newFileName = `${baseName}${tagPattern}${newVersion}`;
+    // Add extension when creating new version file
+    const newFileName = `${baseName}${tagPattern}${newVersion}${ext}`;
     const targetPath = path.join(versionDirectory, newFileName);
 
     console.log(`[${timestamp}] commit-reserved-file: maxVersion=${maxVersion}, newVersion=${newVersion}`);
@@ -454,7 +465,9 @@ ipcMain.handle('list-versioned-files', async (event, directory, page = 1, pageSi
     
     for (const file of files) {
       if (file.isFile()) {
-        const versionMatch = file.name.match(/(.+?)[_-]?[Vv](\d+)$/);
+        // Remove extension before checking version pattern
+        const nameWithoutExt = file.name.replace(/\.[^/.]+$/, '');
+        const versionMatch = nameWithoutExt.match(/(.+?)[_-]?[Vv](\d+)$/);
         
         if (versionMatch) {
           const baseName = versionMatch[1];
@@ -505,18 +518,25 @@ ipcMain.handle('list-versioned-files', async (event, directory, page = 1, pageSi
 });
 
 ipcMain.handle('get-file-versions', async (event, directory, baseName) => {
+  const timestamp = new Date().toISOString();
+  console.log(`[${timestamp}] get-file-versions START: directory=${directory}, baseName=${baseName}`);
   try {
     const files = await fs.readdir(directory, { withFileTypes: true });
+    console.log(`[${timestamp}] get-file-versions: found ${files.length} files in directory`);
     const versionedFiles = [];
-    
+
     for (const file of files) {
       if (file.isFile()) {
-        const versionMatch = file.name.match(new RegExp(`^${baseName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[_-]?[Vv](\\d+)$`));
-        
+        console.log(`[${timestamp}] get-file-versions: checking file: ${file.name}`);
+        // Remove extension before checking version pattern
+        const nameWithoutExt = file.name.replace(/\.[^/.]+$/, '');
+        const versionMatch = nameWithoutExt.match(new RegExp(`^${baseName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[_-]?[Vv](\\d+)$`));
+        console.log(`[${timestamp}] get-file-versions: file ${file.name} (without ext: ${nameWithoutExt}) match:`, versionMatch);
+
         if (versionMatch) {
           const version = parseInt(versionMatch[1]);
           const stats = await fs.stat(path.join(directory, file.name));
-          
+
           versionedFiles.push({
             name: file.name,
             baseName: baseName,
@@ -528,11 +548,13 @@ ipcMain.handle('get-file-versions', async (event, directory, baseName) => {
         }
       }
     }
-    
+
     versionedFiles.sort((a, b) => a.version - b.version);
-    
+    console.log(`[${timestamp}] get-file-versions: returning ${versionedFiles.length} versioned files`);
+
     return { success: true, files: versionedFiles };
   } catch (error) {
+    console.error(`[${timestamp}] get-file-versions ERROR:`, error);
     return { success: false, error: error.message };
   }
 });
@@ -543,8 +565,10 @@ ipcMain.handle('reserve-file', async (event, versionFilePath, fontesDirectory, g
   sendProgress(`[${timestamp}] Iniciando reserva: ${versionFilePath}`);
   try {
     const fileName = path.basename(versionFilePath);
-    const baseName = fileName.replace(/[_-][Vv]\d+$/, '');
-    const versionMatch = fileName.match(/[Vv](\d+)$/);
+    // Remove extension before extracting version
+    const nameWithoutExt = fileName.replace(/\.[^/.]+$/, '');
+    const baseName = nameWithoutExt.replace(/[_-][Vv]\d+$/, '');
+    const versionMatch = nameWithoutExt.match(/[Vv](\d+)$/);
     const version = versionMatch ? parseInt(versionMatch[1]) : 1;
     const tagPattern = pattern || '_V';
 
@@ -610,21 +634,25 @@ ipcMain.handle('reserve-file', async (event, versionFilePath, fontesDirectory, g
         console.log(`[${timestamp}] reserve-file: File exists in Git, checking out tag`);
         sendProgress(`[${timestamp}] Arquivo existe no Git, fazendo checkout da tag...`);
         await execAsync(`git checkout ${tagName}`, { cwd: repoPath });
+        // Keep the original extension when copying from Git to fontes
+        const ext = path.extname(fileName);
         const gitSourcePath = path.join(repoPath, baseName);
-        const targetPath = path.join(fontesDirectory, baseName);
+        const targetPath = path.join(fontesDirectory, baseName + ext);
         await fs.copyFile(gitSourcePath, targetPath);
         await execAsync('git checkout main', { cwd: repoPath });
         console.log(`[${timestamp}] reserve-file: Successfully reserved from Git`);
         sendProgress(`[${timestamp}] Arquivo reservado do Git com sucesso`);
         const fileHash = await calculateFileHash(targetPath);
-        await appendReservedFile({ name: baseName, path: targetPath, version, reservedAt: timestamp, hash: fileHash });
-        return { success: true, message: `Arquivo reservado do Git: ${baseName} (tag ${tagName})` };
+        await appendReservedFile({ name: baseName + ext, path: targetPath, version, reservedAt: timestamp, hash: fileHash });
+        return { success: true, message: `Arquivo reservado do Git: ${baseName + ext} (tag ${tagName})` };
       }
     }
 
     console.log(`[${timestamp}] reserve-file: File not in Git, copying from fontes`);
     sendProgress(`[${timestamp}] Arquivo não está no Git, copiando do local...`);
-    const targetPath = path.join(fontesDirectory, baseName);
+    // Keep the original extension when copying to fontes
+    const ext = path.extname(fileName);
+    const targetPath = path.join(fontesDirectory, baseName + ext);
     await fs.copyFile(versionFilePath, targetPath);
 
     if (gitRepoPath && gitRepoPath.trim()) {
@@ -675,21 +703,21 @@ ipcMain.handle('reserve-file', async (event, versionFilePath, fontesDirectory, g
           await execAsync(`git tag ${tagName}`, { cwd: repoPath });
         }
 
-        return { success: true, message: `Arquivo reservado e commitado no Git: ${baseName} (V${version})` };
+        return { success: true, message: `Arquivo reservado e commitado no Git: ${baseName + ext} (V${version})` };
       } else {
         console.log(`[${timestamp}] reserve-file: File already in main, no Git update`);
         sendProgress(`[${timestamp}] Arquivo já existe na main, sem atualização Git`);
         const fileHash = await calculateFileHash(targetPath);
-        await appendReservedFile({ name: baseName, path: targetPath, version, reservedAt: timestamp, hash: fileHash });
-        return { success: true, message: `Arquivo reservado: ${baseName} (já existe na main)` };
+        await appendReservedFile({ name: baseName + ext, path: targetPath, version, reservedAt: timestamp, hash: fileHash });
+        return { success: true, message: `Arquivo reservado: ${baseName + ext} (já existe na main)` };
       }
     }
 
     console.log(`[${timestamp}] reserve-file: No Git repo configured, just copied to fontes`);
     sendProgress(`[${timestamp}] Sem repositório Git configurado, arquivo copiado do local`);
     const fileHash = await calculateFileHash(targetPath);
-    await appendReservedFile({ name: baseName, path: targetPath, version, reservedAt: timestamp, hash: fileHash });
-    return { success: true, message: `Arquivo reservado: ${baseName}` };
+    await appendReservedFile({ name: baseName + ext, path: targetPath, version, reservedAt: timestamp, hash: fileHash });
+    return { success: true, message: `Arquivo reservado: ${baseName + ext}` };
   } catch (error) {
     console.error(`[${timestamp}] reserve-file ERROR:`, error);
     sendProgress(`[${timestamp}] ERRO: ${error.message}`);
@@ -1105,6 +1133,284 @@ ipcMain.handle('check-file-in-git', async (event, gitRepoPath, fileName, version
     return { success: true, inGit: tagExists, tagName };
   } catch (error) {
     console.error(`[${timestamp}] check-file-in-git ERROR:`, error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('clear-database', async () => {
+  try {
+    db.exec('DELETE FROM reserved_files');
+    console.log('[Database] Cleared all reserved files');
+    return { success: true, message: 'Banco SQLite limpo com sucesso' };
+  } catch (error) {
+    console.error('[Database] Error clearing database:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+// ==================== Scheduler (Cron) ====================
+
+function nextCronDates(cronExpression, count = 5) {
+  try {
+    const task = cron.schedule(cronExpression, () => {}, { scheduled: false });
+    const dates = [];
+    let now = new Date();
+    for (let i = 0; i < count; i++) {
+      now = new Date(now.getTime() + 1000);
+      const next = task.next().toDate();
+      dates.push(next);
+      now = next;
+    }
+    return { success: true, dates };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+function validateCronExpression(cronExpression) {
+  try {
+    cron.validate(cronExpression);
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+function schedulerLog(message) {
+  console.log(message);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('scheduler-log', message);
+  }
+}
+
+async function runSyncLegacy(config) {
+  const timestamp = new Date().toISOString();
+  schedulerLog(`[${timestamp}] scheduler: runSyncLegacy START`);
+  if (schedulerIsRunning) {
+    schedulerLog(`[${timestamp}] scheduler: already running, skipping this tick`);
+    return { skipped: true, reason: 'already_running' };
+  }
+
+  // Validar janela de serviço (startTime - endTime)
+  // Rodar Agora (force=true) ignora a janela de início/fim
+  const now = new Date();
+  const startTime = config.startTime || '00:00';
+  const endTime = config.endTime || '05:00';
+  const [startH, startM] = startTime.split(':').map(Number);
+  const [endH, endM] = endTime.split(':').map(Number);
+  const startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), startH, startM);
+  const endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), endH, endM);
+  if (!config.force) {
+    if (now < startDate || now > endDate) {
+      schedulerLog(`[${timestamp}] scheduler: outside service window (${startTime}-${endTime}), skipping`);
+      return { skipped: true, reason: 'outside_service_window' };
+    }
+  } else {
+    schedulerLog(`[${timestamp}] scheduler: Rodar Agora - ignorando janela de serviço`);
+  }
+
+  schedulerIsRunning = true;
+  try {
+    const { sourceDirectory, gitRepoPath, pattern } = config;
+    if (!sourceDirectory) {
+      throw new Error('Diretório de origem não informado');
+    }
+    if (!gitRepoPath) {
+      throw new Error('Repositório Git não informado');
+    }
+
+    schedulerLog(`[${timestamp}] scheduler: Escaneando diretório: ${sourceDirectory}`);
+    schedulerLog(`[${timestamp}] scheduler: Repositório Git: ${gitRepoPath}`);
+
+    const files = await fs.readdir(sourceDirectory, { withFileTypes: true });
+    const versionedFiles = [];
+    const versionRegex = /(.+?)[_-]?[Vv](\d+)$/;
+    for (const file of files) {
+      if (file.isFile()) {
+        const match = file.name.match(versionRegex);
+        if (match) {
+          versionedFiles.push({ name: file.name, baseName: match[1], version: parseInt(match[2]), fullPath: path.join(sourceDirectory, file.name) });
+        }
+      }
+    }
+
+    const grouped = {};
+    versionedFiles.forEach(f => {
+      if (!grouped[f.baseName]) grouped[f.baseName] = [];
+      grouped[f.baseName].push(f);
+    });
+    Object.keys(grouped).forEach(k => grouped[k].sort((a, b) => a.version - b.version));
+
+    schedulerLog(`[${timestamp}] scheduler: Encontrados ${Object.keys(grouped).length} grupos de arquivos`);
+
+    // Garantir que o repositório Git existe
+    try {
+      await fs.access(gitRepoPath);
+    } catch {
+      schedulerLog(`[${timestamp}] scheduler: Criando diretório Git: ${gitRepoPath}`);
+      await fs.mkdir(gitRepoPath, { recursive: true });
+    }
+
+    const gitDir = path.join(gitRepoPath, '.git');
+    try {
+      await fs.access(gitDir);
+    } catch {
+      schedulerLog(`[${timestamp}] scheduler: Inicializando repositório Git`);
+      await execAsync('git init', { cwd: gitRepoPath });
+      await execAsync('git branch -M main', { cwd: gitRepoPath });
+      await execAsync('git config user.name "Legacy Version Migrator"', { cwd: gitRepoPath });
+      await execAsync('git config user.email "migrator@legacy.local"', { cwd: gitRepoPath });
+      await execAsync('git config commit.gpgSign false', { cwd: gitRepoPath });
+    }
+
+    const tagPattern = pattern || '_V';
+    const results = [];
+    let processed = 0;
+
+    for (const baseName of Object.keys(grouped)) {
+      // Verificar se ainda estamos dentro do horário de parada antes de cada arquivo
+      // Rodar Agora (force=true) ignora o limite de parada
+      if (!config.force) {
+        const checkNow = new Date();
+        if (checkNow > endDate) {
+          schedulerLog(`[${timestamp}] scheduler: end time reached, stopping at ${baseName}`);
+          return { success: true, results, processedAt: new Date().toLocaleString('pt-BR'), stopped: true, reason: 'end_time_reached' };
+        }
+      }
+
+      const filesGroup = grouped[baseName];
+      schedulerLog(`[${timestamp}] scheduler: Processando ${baseName} (${filesGroup.length} versões)`);
+
+      for (const file of filesGroup) {
+        // Verificar horário de parada antes de cada versão
+        // Rodar Agora (force=true) ignora o limite de parada
+        if (!config.force) {
+          const checkNow2 = new Date();
+          if (checkNow2 > endDate) {
+            schedulerLog(`[${timestamp}] scheduler: end time reached, stopping at ${file.name}`);
+            return { success: true, results, processedAt: new Date().toLocaleString('pt-BR'), stopped: true, reason: 'end_time_reached' };
+          }
+        }
+
+        const baseNameWithoutExt = baseName.replace(/\.[^/.]+$/, '');
+        const tagName = `${baseNameWithoutExt}${tagPattern}${file.version}`;
+
+        // Verificar se tag já existe no Git
+        try {
+          const { stdout: gitTags } = await execAsync('git tag -l', { cwd: gitRepoPath });
+          const tagExists = gitTags.split('\n').includes(tagName);
+          if (tagExists) {
+            schedulerLog(`[${timestamp}] scheduler: ${file.name} - tag ${tagName} já existe, pulando`);
+            results.push({ file: file.name, version: file.version, status: 'skipped_tag_exists' });
+            continue;
+          }
+        } catch (err) {
+          schedulerLog(`[${timestamp}] scheduler: ${file.name} - erro ao verificar tag: ${err.message}`);
+        }
+
+        // Copiar arquivo para o repositório Git
+        const gitTargetPath = path.join(gitRepoPath, baseName);
+        await fs.copyFile(file.fullPath, gitTargetPath);
+        schedulerLog(`[${timestamp}] scheduler: ${file.name} - copiado para Git`);
+
+        // Commit
+        await execAsync('git add .', { cwd: gitRepoPath });
+        const commitMessage = `Version ${file.version} of ${baseName}`;
+        await execAsync(`git commit --allow-empty -m "${commitMessage}"`, { cwd: gitRepoPath });
+        schedulerLog(`[${timestamp}] scheduler: ${file.name} - commit: ${commitMessage}`);
+
+        // Criar tag
+        try {
+          await execAsync(`git tag ${tagName}`, { cwd: gitRepoPath });
+          schedulerLog(`[${timestamp}] scheduler: ${file.name} - tag criada: ${tagName}`);
+        } catch (tagErr) {
+          schedulerLog(`[${timestamp}] scheduler: ${file.name} - tag já existe, deletando e recriando`);
+          await execAsync(`git tag -d ${tagName}`, { cwd: gitRepoPath }).catch(() => {});
+          await execAsync(`git tag ${tagName}`, { cwd: gitRepoPath });
+          schedulerLog(`[${timestamp}] scheduler: ${file.name} - tag recriada: ${tagName}`);
+        }
+
+        processed++;
+        results.push({ file: file.name, version: file.version, status: 'synced', tag: tagName });
+      }
+    }
+
+    schedulerLog(`[${timestamp}] scheduler: Sincronização concluída. ${processed} arquivo(s) processado(s).`);
+    return { success: true, results, processedAt: new Date().toLocaleString('pt-BR'), processed };
+  } catch (error) {
+    schedulerLog(`[${timestamp}] scheduler: ERROR: ${error.message}`);
+    return { success: false, error: error.message };
+  } finally {
+    schedulerIsRunning = false;
+  }
+}
+
+ipcMain.handle('validate-cron', (event, cronExpression) => {
+  return validateCronExpression(cronExpression);
+});
+
+ipcMain.handle('start-scheduler', async (event, config) => {
+  try {
+    // Se já existe um agendamento ativo, para automaticamente para substituir
+    if (schedulerTask) {
+      schedulerTask.stop();
+      schedulerTask = null;
+      schedulerConfig = null;
+    }
+    const validation = validateCronExpression(config.cronExpression);
+    if (!validation.success) {
+      return { success: false, error: `Expressão cron inválida: ${validation.error}` };
+    }
+    schedulerConfig = config;
+    schedulerTask = cron.schedule(config.cronExpression, async () => {
+      await runSyncLegacy(config);
+    }, { scheduled: true, timezone: 'America/Sao_Paulo' });
+    schedulerTask.start();
+    const nextDates = nextCronDates(config.cronExpression, 5);
+    return {
+      success: true,
+      message: 'Agendamento iniciado com sucesso',
+      nextExecutions: nextDates.success ? nextDates.dates : []
+    };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('stop-scheduler', async () => {
+  try {
+    if (schedulerTask) {
+      schedulerTask.stop();
+      schedulerTask = null;
+      schedulerConfig = null;
+      return { success: true, message: 'Agendamento parado com sucesso' };
+    }
+    return { success: true, message: 'Nenhum agendamento ativo' };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('get-scheduler-status', () => {
+  const nextDates = schedulerConfig ? nextCronDates(schedulerConfig.cronExpression, 5) : { success: false, dates: [] };
+  return {
+    active: !!schedulerTask,
+    config: schedulerConfig,
+    isRunning: schedulerIsRunning,
+    nextExecutions: nextDates.success ? nextDates.dates : []
+  };
+});
+
+ipcMain.handle('run-sync-now', async (event, config) => {
+  try {
+    const validation = validateCronExpression(config.cronExpression);
+    if (!validation.success) {
+      return { success: false, error: `Expressão cron inválida: ${validation.error}` };
+    }
+    // Rodar Agora ignora a janela de serviço (force=true)
+    config.force = true;
+    return await runSyncLegacy(config);
+  } catch (error) {
     return { success: false, error: error.message };
   }
 });

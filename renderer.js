@@ -384,7 +384,6 @@ async function displayVersionedFiles(files) {
 		versionsFileList.innerHTML = '<p style="text-align: center; color: #999;">Nenhum arquivo encontrado</p>';
 		return;
 	}
-
 	versionsFileList.innerHTML = '';
 	const repoPath = gitRepoPath.value.trim() || null;
 	const pattern = patternInput.value.trim() || '_V';
@@ -474,14 +473,19 @@ async function displayVersionedFiles(files) {
 
 		// Click to expand/collapse
 		itemDiv.onclick = async () => {
+			console.log('[DEBUG] Clicked on item:', file.baseName);
+			console.log('[DEBUG] versionsContainer.style.display:', versionsContainer.style.display);
 			if (versionsContainer.style.display === 'none') {
+				console.log('[DEBUG] Expanding...');
 				versionsContainer.style.display = 'block';
 				expandIcon.textContent = '▲';
 
 				// Load all versions if not already loaded
 				if (versionsContainer.children.length === 0) {
+					console.log('[DEBUG] Loading versions for:', file.baseName);
 					versionsContainer.innerHTML = '<p style="color: #999;">Carregando...</p>';
 					const result = await window.electronAPI.getFileVersions(versionDirectory, file.baseName);
+					console.log('[DEBUG] getFileVersions result:', result);
 					versionsContainer.innerHTML = '';
 
 					if (result.success) {

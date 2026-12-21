@@ -647,6 +647,7 @@
         <div class="tab" data-tab="reserved">Meus Fontes</div>
         <div class="tab" data-tab="versions">Versões</div>
         <div class="tab" data-tab="git-versions">Versões Git</div>
+        <div class="tab" data-tab="scheduler">Agendamento de Sync</div>
         <div class="tab" data-tab="test">Gerar Estrutura de Teste (Temporário)</div>
       </div>
 
@@ -783,6 +784,69 @@
         </div>
       </div>
 
+      <!-- Tab: Agendamento de Sync -->
+      <div class="tab-content" id="scheduler-tab">
+          <div class="section">
+          <div class="section-title">Agendamento Automático de Sync</div>
+          <p style="color:#6b7280; font-size:13px; margin-bottom:16px;">Configure um agendamento (cron) para baixar automaticamente arquivos do legado para o Git.</p>
+          <div class="form-group">
+            <label>Tipo de agendamento:</label>
+            <select id="schedulerPreset" style="width:100%; padding:8px 12px; border:1px solid #d1d5db; border-radius:8px; background:#f9fafb; font-size:13px;">
+              <option value="*/5 * * * * *">A cada 5 segundos</option>
+              <option value="0 */30 * * * *">A cada meia hora</option>
+              <option value="0 0 * * 1-5">Todo dia menos final de semana</option>
+              <option value="0 0 * * 6,0">Só final de semana</option>
+              <option value="0 * * * *">A cada hora</option>
+              <option value="0 */6 * * *">A cada 6 horas</option>
+              <option value="0 8 * * *">Todo dia às 08:00</option>
+              <option value="0 12 * * *">Todo dia às 12:00</option>
+              <option value="0 18 * * *">Todo dia às 18:00</option>
+              <option value="0 0 * * *">Todo dia à meia-noite</option>
+              <option value="0 8 * * 1">Toda segunda às 08:00</option>
+              <option value="0 8 1 * *">Todo dia 1 do mês às 08:00</option>
+              <option value="">Personalizado</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Expressão Cron (ex: 0 9 * * * = todo dia às 09:00)</label>
+            <input type="text" id="schedulerCron" placeholder="0 9 * * *">
+          </div>
+          <div class="form-group" style="display:flex; gap:12px;">
+            <div style="flex:1;">
+              <label>Horário de Início (HH:mm)</label>
+              <input type="time" id="schedulerStartTime" value="00:00">
+            </div>
+            <div style="flex:1;">
+              <label>Horário de Parada (HH:mm)</label>
+              <input type="time" id="schedulerEndTime" value="05:00">
+            </div>
+          </div>
+          <p style="font-size:12px; color:#6b7280; margin-top:4px;">O cron dispara no horário agendado, mas se estiver fora do horário de serviço, a sincronização é pulada. Se não terminar até o horário de parada, é interrompida.</p>
+          <span id="schedulerCronHint" style="font-size:12px; color:#6b7280; margin-left:8px;"></span>
+          <button class="btn btn-secondary" id="schedulerValidateBtn">Validar Cron</button>
+          <button class="btn btn-primary" id="schedulerToggleBtn">Ativar Agendamento</button>
+          <button class="btn btn-secondary" id="schedulerRunNowBtn" style="margin-left:8px;">Rodar Agora</button>
+        </div>
+        <div class="section">
+          <div class="section-title">Status</div>
+          <div style="display:flex; align-items:center; gap:12px; margin-bottom:12px;">
+            <span style="font-weight:600;">Situação:</span>
+            <span id="schedulerActiveIndicator" style="font-weight:600;">Inativo</span>
+          </div>
+          <div style="margin-bottom:12px;">
+            <span id="schedulerStatus" style="color:#6b7280;">Agendamento parado</span>
+          </div>
+          <div class="section-title" style="margin-top:16px;">Próximas Execuções</div>
+          <div id="schedulerNextExecutions" style="background:#f9fafb; border:1px solid #e5e7eb; border-radius:8px; padding:12px; min-height:60px;">
+            <p style="color:#9ca3af;">Nenhuma execução agendada</p>
+          </div>
+          <div class="section-title" style="margin-top:16px;">Log de Sincronização</div>
+          <div id="schedulerLog" style="background:#1f2937; color:#10b981; border:1px solid #374151; border-radius:8px; padding:12px; font-family:'Courier New',monospace; font-size:12px; max-height:200px; overflow-y:auto; white-space:pre-wrap;">
+            <p style="color:#6b7280;">Nenhuma sincronização executada ainda</p>
+          </div>
+        </div>
+      </div>
+
       <!-- Tab: Gerar Estrutura de Teste -->
       <div class="tab-content" id="test-tab">
         <div class="section">
@@ -807,6 +871,7 @@
             <input type="text" id="testPattern" placeholder="ex: _v" value="_v">
           </div>
           <button class="btn btn-secondary" id="generateTestBtn">Gerar Estrutura</button>
+          <button class="btn btn-danger" id="clearDatabaseBtn" style="margin-left: 10px; background: #dc3545;">Limpar Banco SQLite</button>
         </div>
       </div>
 

@@ -19,5 +19,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
 	downloadFile: (versionFilePath, fontesDirectory, gitRepoPath, pattern) => ipcRenderer.invoke('download-file', versionFilePath, fontesDirectory, gitRepoPath, pattern),
 	saveConfig: (config) => ipcRenderer.invoke('save-config', config),
 	loadConfig: () => ipcRenderer.invoke('load-config'),
-	onProgressUpdate: (callback) => ipcRenderer.on('progress-update', callback)
+	clearDatabase: () => ipcRenderer.invoke('clear-database'),
+	onProgressUpdate: (callback) => ipcRenderer.on('progress-update', callback),
+	validateCron: (cronExpression) => ipcRenderer.invoke('validate-cron', cronExpression),
+	startScheduler: (config) => ipcRenderer.invoke('start-scheduler', config),
+	stopScheduler: () => ipcRenderer.invoke('stop-scheduler'),
+	getSchedulerStatus: () => ipcRenderer.invoke('get-scheduler-status'),
+	runSyncNow: (config) => ipcRenderer.invoke('run-sync-now', config),
+	onSchedulerLog: (callback) => ipcRenderer.on('scheduler-log', callback)
 });
