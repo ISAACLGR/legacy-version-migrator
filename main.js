@@ -447,8 +447,8 @@ ipcMain.handle('commit-reserved-file', async (event, fileName, fontesDirectory, 
 
     // Remove the file from reserved files after commit
     const deleteStmt = db.prepare('DELETE FROM reserved_files WHERE name = ?');
-    deleteStmt.run(baseName);
-    console.log(`[${timestamp}] commit-reserved-file: Removed file from reserved files`);
+    deleteStmt.run(fileName);
+    console.log(`[${timestamp}] commit-reserved-file: Removed file from reserved files: ${fileName}`);
 
     // Delete the physical file from fontes directory
     try {
