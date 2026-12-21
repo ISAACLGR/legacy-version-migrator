@@ -1227,7 +1227,8 @@ async function runSyncLegacy(config) {
     const versionRegex = /(.+?)[_-]?[Vv](\d+)$/;
     for (const file of files) {
       if (file.isFile()) {
-        const match = file.name.match(versionRegex);
+        const nameWithoutExt = file.name.replace(/\.[^/.]+$/, '');
+        const match = nameWithoutExt.match(versionRegex);
         if (match) {
           versionedFiles.push({ name: file.name, baseName: match[1], version: parseInt(match[2]), fullPath: path.join(sourceDirectory, file.name) });
         }
@@ -1328,6 +1329,15 @@ async function runSyncLegacy(config) {
           await execAsync(`git tag -d ${tagName}`, { cwd: gitRepoPath }).catch(() => {});
           await execAsync(`git tag ${tagName}`, { cwd: gitRepoPath });
           schedulerLog(`[${timestamp}] scheduler: ${file.name} - tag recriada: ${tagName}`);
+        }
+
+        // Mover main para a versão/tag mais recente
+        try {
+          await execAsync(`git checkout main`, { cwd: gitRepoPath });
+          await execAsync(`git reset --hard ${tagName}`, { cwd: gitRepoPath });
+          schedulerLog(`[${timestamp}] scheduler: main movido para ${tagName}`);
+        } catch (checkoutErr) {
+          schedulerLog(`[${timestamp}] scheduler: ${file.name} - erro ao mover main: ${checkoutErr.message}`);
         }
 
         processed++;

@@ -74,6 +74,225 @@ let reservedTotalPages = 1;
 // Enable scan button since directory is fixed
 scanBtn.disabled = false;
 
+// ==================== Scheduler (Agendamento) Element References ====================
+const schedulerCron = document.getElementById('schedulerCron');
+const schedulerStartTime = document.getElementById('schedulerStartTime');
+const schedulerEndTime = document.getElementById('schedulerEndTime');
+const schedulerToggleBtn = document.getElementById('schedulerToggleBtn');
+const schedulerValidateBtn = document.getElementById('schedulerValidateBtn');
+const schedulerRunNowBtn = document.getElementById('schedulerRunNowBtn');
+const schedulerPreset = document.getElementById('schedulerPreset');
+const schedulerCronHint = document.getElementById('schedulerCronHint');
+const schedulerStatus = document.getElementById('schedulerStatus');
+const schedulerNextExecutions = document.getElementById('schedulerNextExecutions');
+const schedulerActiveIndicator = document.getElementById('schedulerActiveIndicator');
+const schedulerLog = document.getElementById('schedulerLog');
+
+let schedulerActive = false;
+
+// Presets de cron para facilitar (usuário não familiarizado com cron)
+const cronPresets = [
+  { label: 'A cada 5 segundos', value: '*/5 * * * * *' },
+  { label: 'A cada meia hora', value: '0 */30 * * * *' },
+  { label: 'Todo dia menos final de semana', value: '0 0 * * 1-5' },
+  { label: 'Só final de semana', value: '0 0 * * 6,0' },
+  { label: 'A cada hora', value: '0 * * * *' },
+  { label: 'A cada 6 horas', value: '0 */6 * * *' },
+  { label: 'Todo dia às 08:00', value: '0 8 * * *' },
+  { label: 'Todo dia às 12:00', value: '0 12 * * *' },
+  { label: 'Todo dia às 18:00', value: '0 18 * * *' },
+  { label: 'Todo dia à meia-noite', value: '0 0 * * *' },
+  { label: 'Toda segunda às 08:00', value: '0 8 * * 1' },
+  { label: 'Todo dia 1 do mês às 08:00', value: '0 8 1 * *' },
+  { label: 'Personalizado', value: '' }
+];
+
+// Conectar o select de presets (já no HTML) ao campo cron
+if (schedulerPreset) {
+  schedulerPreset.addEventListener('change', () => {
+    const val = schedulerPreset.value;
+    if (schedulerCron) schedulerCron.value = val;
+    if (val && schedulerCronHint) {
+      schedulerCronHint.textContent = `Expressão: ${val}`;
+      schedulerCronHint.style.color = '#10b981';
+    } else if (schedulerCronHint) {
+      schedulerCronHint.textContent = 'Digite uma expressão cron personalizada';
+      schedulerCronHint.style.color = '#6b7280';
+    }
+  });
+}
+
+function addSchedulerLog(message) {
+  if (!schedulerLog) return;
+  const timestamp = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const line = `[${timestamp}] ${message}\n`;
+  schedulerLog.textContent += line;
+  schedulerLog.scrollTop = schedulerLog.scrollHeight;
+}
+
+function clearSchedulerLog() {
+  if (schedulerLog) schedulerLog.textContent = '';
+}
+
+function renderNextExecutions(dates) {
+  if (!schedulerNextExecutions) return;
+  schedulerNextExecutions.innerHTML = '';
+  if (!dates || dates.length === 0) {
+    schedulerNextExecutions.innerHTML = '<p style="color:#9ca3af;">Nenhuma execução agendada</p>';
+    return;
+  }
+  dates.forEach(d => {
+    const div = document.createElement('div');
+    div.className = 'file-item';
+    div.style.background = '#f9fafb';
+    div.style.border = '1px solid #e5e7eb';
+    const dateSpan = document.createElement('span');
+    dateSpan.className = 'file-name';
+    dateSpan.textContent = new Date(d).toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const labelSpan = document.createElement('span');
+    labelSpan.className = 'file-meta';
+    labelSpan.textContent = 'Próxima sync';
+    div.appendChild(dateSpan);
+    div.appendChild(labelSpan);
+    schedulerNextExecutions.appendChild(div);
+  });
+}
+
+schedulerValidateBtn.addEventListener('click', async () => {
+  const cronExpr = schedulerCron.value.trim();
+  if (!cronExpr) {
+    showStatus('error', 'Informe uma expressão cron');
+    return;
+  }
+  const result = await window.electronAPI.validateCron(cronExpr);
+  if (result.success) {
+    schedulerCronHint.textContent = 'Expressão cron válida';
+    schedulerCronHint.style.color = '#10b981';
+    showStatus('success', 'Expressão cron válida');
+    addSchedulerLog('Expressão cron validada: ' + cronExpr);
+  } else {
+    schedulerCronHint.textContent = 'Expressão cron inválida: ' + result.error;
+    schedulerCronHint.style.color = '#ef4444';
+    showStatus('error', 'Expressão cron inválida: ' + result.error);
+  }
+});
+
+schedulerToggleBtn.addEventListener('click', async () => {
+  if (schedulerActive) {
+    const result = await window.electronAPI.stopScheduler();
+    if (result.success) {
+      schedulerActive = false;
+      schedulerToggleBtn.textContent = 'Ativar Agendamento';
+      schedulerToggleBtn.className = 'btn btn-secondary';
+      schedulerActiveIndicator.textContent = 'Inativo';
+      schedulerActiveIndicator.style.color = '#6b7280';
+      schedulerStatus.textContent = 'Agendamento parado';
+      schedulerNextExecutions.innerHTML = '';
+      showStatus('success', 'Agendamento desativado');
+      addSchedulerLog('Agendamento desativado');
+    } else {
+      showStatus('error', 'Erro ao parar agendamento: ' + result.error);
+    }
+  } else {
+    const cronExpr = schedulerCron.value.trim();
+    if (!cronExpr) {
+      showStatus('error', 'Informe uma expressão cron');
+      return;
+    }
+    const validation = await window.electronAPI.validateCron(cronExpr);
+    if (!validation.success) {
+      showStatus('error', 'Expressão cron inválida: ' + validation.error);
+      return;
+    }
+    const config = await window.electronAPI.loadConfig();
+    const configData = config.success ? config.config : {};
+
+    const schedulerConfig = {
+      cronExpression: cronExpr,
+      sourceDirectory: configData.sourceDirectory || 'C:\\fontes\\versoes',
+      gitRepoPath: configData.gitRepoPath || null,
+      pattern: configData.pattern || '_V',
+      startTime: schedulerStartTime.value || '00:00',
+      endTime: schedulerEndTime.value || '05:00'
+    };
+    const result = await window.electronAPI.startScheduler(schedulerConfig);
+    if (result.success) {
+      schedulerActive = true;
+      schedulerToggleBtn.textContent = 'Desativar Agendamento';
+      schedulerToggleBtn.className = 'btn btn-primary';
+      schedulerActiveIndicator.textContent = 'Ativo';
+      schedulerActiveIndicator.style.color = '#10b981';
+      schedulerStatus.textContent = 'Agendamento ativo';
+      renderNextExecutions(result.nextExecutions || []);
+      showStatus('success', 'Agendamento ativado');
+      addSchedulerLog('Agendamento ativado: ' + cronExpr);
+    } else {
+      showStatus('error', 'Erro ao iniciar agendamento: ' + result.error);
+    }
+  }
+});
+
+schedulerRunNowBtn.addEventListener('click', async () => {
+  const cronExpr = schedulerCron.value.trim();
+  if (!cronExpr) {
+    showStatus('error', 'Informe uma expressão cron');
+    return;
+  }
+  const validation = await window.electronAPI.validateCron(cronExpr);
+  if (!validation.success) {
+    showStatus('error', 'Expressão cron inválida: ' + validation.error);
+    return;
+  }
+  const config = await window.electronAPI.loadConfig();
+  const configData = config.success ? config.config : {};
+
+  const runConfig = {
+    cronExpression: cronExpr,
+    sourceDirectory: configData.sourceDirectory || 'C:\\fontes\\versoes',
+    gitRepoPath: configData.gitRepoPath || null,
+    pattern: configData.pattern || '_V',
+    startTime: schedulerStartTime.value || '00:00',
+    endTime: schedulerEndTime.value || '05:00'
+  };
+  const result = await window.electronAPI.runSyncNow(runConfig);
+  if (result.skipped) {
+    showStatus('warning', 'Sincronização já está em andamento, ignorando este disparo.');
+    addSchedulerLog('Sincronização ignorada: já está em andamento');
+  } else if (result.success) {
+    showStatus('success', 'Sincronização executada: ' + result.results.length + ' arquivo(s) processado(s) em ' + result.processedAt);
+    addSchedulerLog('Sincronização executada: ' + result.results.length + ' arquivo(s)');
+    addSchedulerLog('Próximas execuções: ' + (result.nextExecutions || []).join(', '));
+  } else {
+    showStatus('error', 'Erro na sincronização: ' + result.error);
+    addSchedulerLog('Erro na sincronização: ' + result.error);
+  }
+});
+
+async function refreshSchedulerStatus() {
+  const status = await window.electronAPI.getSchedulerStatus();
+
+  // Herdar configurações existentes nos campos do formulário (se ainda não preenchidos)
+  const config = await window.electronAPI.loadConfig();
+  if (config.success && config.config) {
+    if (config.config.gitRepoPath && schedulerGitRepo && !schedulerGitRepo.value.trim()) {
+      schedulerGitRepo.value = config.config.gitRepoPath;
+    }
+    if (config.config.pattern && schedulerPattern && !schedulerPattern.value.trim()) {
+      schedulerPattern.value = config.config.pattern;
+    }
+  }
+
+  schedulerActive = status.active;
+  schedulerToggleBtn.textContent = status.active ? 'Desativar Agendamento' : 'Ativar Agendamento';
+  schedulerToggleBtn.className = status.active ? 'btn btn-primary' : 'btn btn-secondary';
+  schedulerActiveIndicator.textContent = status.active ? 'Ativo' : 'Inativo';
+  schedulerActiveIndicator.style.color = status.active ? '#10b981' : '#6b7280';
+  schedulerStatus.textContent = status.active ? 'Agendamento ativo' : 'Agendamento parado';
+  if (status.nextExecutions && status.nextExecutions.length > 0) {
+    renderNextExecutions(status.nextExecutions);
+  }
+}
+
 // Tab switching
 document.querySelectorAll('.tab').forEach(tab => {
 	tab.addEventListener('click', () => {
@@ -94,6 +313,8 @@ document.querySelectorAll('.tab').forEach(tab => {
 		} else if (tabId === 'git-versions') {
 			// Load git repo path from config
 			gitVersionsRepoPath.value = gitRepoPath.value || '';
+		} else if (tabId === 'scheduler') {
+			refreshSchedulerStatus();
 		}
 	});
 });
@@ -417,7 +638,22 @@ async function displayVersionedFiles(files) {
 
 		const metaSpan = document.createElement('span');
 		metaSpan.className = 'file-meta';
-		metaSpan.textContent = `Última: V${file.version} | ${formatFileSize(file.size)}`;
+		let metaText = `Última: V${file.version} | ${formatFileSize(file.size)}`;
+		let inGit = false;
+		if (repoPath) {
+			const gitCheck = await window.electronAPI.checkFileInGit(repoPath, file.name, file.version, pattern);
+			if (gitCheck.success && gitCheck.inGit) {
+				inGit = true;
+				const gitIcon = document.createElement('span');
+				gitIcon.textContent = ' 📦';
+				gitIcon.style.fontSize = '14px';
+				nameSpan.appendChild(gitIcon);
+				metaText += ' | ✓ No Git';
+				metaSpan.style.color = '#10b981';
+				metaSpan.style.fontWeight = '600';
+			}
+		}
+		metaSpan.textContent = metaText;
 
 		const actionsDiv = document.createElement('div');
 		actionsDiv.className = 'file-actions';
