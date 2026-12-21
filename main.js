@@ -445,11 +445,6 @@ ipcMain.handle('commit-reserved-file', async (event, fileName, fontesDirectory, 
       sendProgress(`[${timestamp}] Commit e tag criados no Git: ${tagName}`);
     }
 
-    // Remove the file from reserved files after commit
-    const deleteStmt = db.prepare('DELETE FROM reserved_files WHERE name = ?');
-    deleteStmt.run(baseName);
-    console.log(`[${timestamp}] commit-reserved-file: Removed file from reserved files`);
-
     return { success: true, message: `Arquivo commitado: ${newFileName} (V${newVersion})`, newVersion, newFileName };
   } catch (error) {
     console.error(`[${timestamp}] commit-reserved-file ERROR:`, error);
