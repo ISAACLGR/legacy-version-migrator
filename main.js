@@ -450,6 +450,14 @@ ipcMain.handle('commit-reserved-file', async (event, fileName, fontesDirectory, 
     deleteStmt.run(baseName);
     console.log(`[${timestamp}] commit-reserved-file: Removed file from reserved files`);
 
+    // Delete the physical file from fontes directory
+    try {
+      await fs.unlink(sourcePath);
+      console.log(`[${timestamp}] commit-reserved-file: Deleted file from fontes: ${sourcePath}`);
+    } catch (unlinkErr) {
+      console.log(`[${timestamp}] commit-reserved-file: Could not delete file from fontes: ${unlinkErr.message}`);
+    }
+
     return { success: true, message: `Arquivo commitado: ${newFileName} (V${newVersion})`, newVersion, newFileName };
   } catch (error) {
     console.error(`[${timestamp}] commit-reserved-file ERROR:`, error);
